@@ -1,0 +1,112 @@
+{
+  "theme_strategy": "Scholarly, manuscript-inspired hybrid layout emphasizing editorial elegance and historical reverence. Predominantly light mode using parchment/cream tones and ink black/charcoal text. Elements will feel like curated museum displays.",
+  "typography": {
+    "headings": {
+      "family": "'Cormorant Garamond', serif",
+      "weights": ["400", "500", "600"],
+      "usage": "Hero headers, section titles. Use tracking-tighter for massive displays, and italicized for elegant subtext."
+    },
+    "body": {
+      "family": "'EB Garamond', serif",
+      "weights": ["400", "500"],
+      "usage": "Main text, instructions, and standard copy."
+    },
+    "sanskrit": {
+      "family": "'Tiro Devanagari Sanskrit', 'Noto Serif Devanagari', serif",
+      "usage": "Crucial for accurately and elegantly rendering Devanagari script in the extraction results."
+    },
+    "sans": {
+      "family": "'Inter', sans-serif",
+      "usage": "Use strictly for tiny technical labels (e.g., file sizes, tags, UI hints) to provide contrast against the historical serif."
+    }
+  },
+  "colors": {
+    "light": {
+      "background": "#F6F4EE", 
+      "foreground": "#2C2A28", 
+      "card": "#FFFFFF",
+      "card_foreground": "#2C2A28",
+      "primary": "#B25E29", 
+      "primary_foreground": "#FFFFFF",
+      "muted": "#EBE7DD",
+      "muted_foreground": "#78726A",
+      "border": "#D8D2C4",
+      "ring": "#B25E29"
+    },
+    "dark": {
+      "background": "#161514",
+      "foreground": "#EBE7DD",
+      "card": "#1E1C1B",
+      "card_foreground": "#EBE7DD",
+      "primary": "#D9772F",
+      "primary_foreground": "#161514",
+      "muted": "#2C2A28",
+      "muted_foreground": "#9A9386",
+      "border": "#3B3734",
+      "ring": "#D9772F"
+    },
+    "instructions": "Inject CSS variables in index.css converting to HSL for Shadcn. Avoid pure black or pure white. All grays must be tinted with warm brown/orange (sepia tone)."
+  },
+  "layouts": {
+    "hero": "Asymmetric editorial layout. Left side: Massive typography, generous leading, compelling description. Right side or background: Parallax or masked scholarly image. Use 1px borders to separate content blocks.",
+    "uploader": "A 'scholar's desk' feel. An expansive drag-and-drop zone with a subtle dashed or solid 1px border. Lots of internal padding (p-12). Center-aligned upload icon (Lucide's Scroll or BookOpen).",
+    "workspace": "Side-by-side comparison view (Sanskrit vs English). Split screen (grid-cols-1 md:grid-cols-2) with a distinctive 1px vertical divider. Content boxes should NOT look like floating cards; they should look like pages of a book (flat, 0 shadow, warm background)."
+  },
+  "visual_enhancers": {
+    "texture": "Apply a subtle global grain or paper texture overlay (using a repeating transparent pattern or CSS noise) to mimic parchment.",
+    "borders": "Use sharp or slightly rounded corners (rounded-sm max). Favor 1px solid borders in low-opacity foreground color to divide sections elegantly, like a vintage grid.",
+    "shadows": "Avoid heavy modern drop shadows. Use very subtle, tight ambient shadows or none at all (flat design).",
+    "icons": "Use lucide-react with thin stroke widths (strokeWidth={1.25} or {1.5}). Avoid filled icons. Keep them delicate."
+  },
+  "motion": {
+    "framer_motion": "Mandatory for page reveals and layout shifts.",
+    "transitions": "Slow, deliberate fades and slight vertical drifts (duration: 0.6s to 1s). Mimic the careful turning of a page, not the snap of an app.",
+    "hover_states": "Subtle background color shifts (e.g., from transparent to muted-parchment) and underline reveals for links. Do not use bouncing or rapid scaling."
+  },
+  "components": {
+    "button": "Sharp corners or rounded-sm. Padding px-6 py-3. Primary buttons are deep terracotta/saffron with white text. Secondary buttons are transparent with a 1px solid border and foreground text. Hover: slight opacity shift.",
+    "toast": "Use Sonner. Style it like a manuscript snippet (parchment background, serif text).",
+    "file_upload": "Should not look like a generic HTML input. Custom dropzone with generous padding (p-16), elegant typography, and Lucide icons (Feather, Scroll, Book).",
+    "history_strip": "A horizontal or vertical list of recent uploads using local storage. Style as delicate list items with timestamps and document names."
+  },
+  "accessibility": {
+    "contrast": "Ensure text over parchment background meets APCA standards. Deep ink (#2C2A28) over parchment (#F6F4EE) is excellent.",
+    "data_testid": "Mandatory on all interactive elements. e.g., 'data-testid=\"upload-dropzone\"', 'data-testid=\"translate-toggle\"', 'data-testid=\"download-pdf-btn\"', 'data-testid=\"history-item\"'."
+  },
+  "media": {
+    "image_urls": {
+      "hero_bg": {
+        "url": "https://images.pexels.com/photos/5102221/pexels-photo-5102221.jpeg",
+        "description": "Ancient parchment paper texture for background or hero overlay."
+      },
+      "manuscript_reference": {
+        "url": "https://images.pexels.com/photos/15235034/pexels-photo-15235034.jpeg",
+        "description": "Hands examining an ancient script, ideal for the hero section image or landing visual."
+      },
+      "library_desk": {
+        "url": "https://images.pexels.com/photos/33352856/pexels-photo-33352856.jpeg",
+        "description": "Vintage leather-bound books on an antique wooden desk, good for history/archive section."
+      }
+    }
+  },
+  "instructions_to_main_agent": [
+    "1. Setup fonts in HTML head via Google Fonts: Cormorant Garamond, EB Garamond, Tiro Devanagari Sanskrit.",
+    "2. Configure tailwind.config.js to use these fonts in 'fontFamily' and extend the theme with the provided color hexes mapped to Shadcn variables.",
+    "3. Use standard Shadcn UI installation but heavily customize 'radius' to 0 or 0.125rem (sharp). Remove heavy shadows from Cards and Popovers.",
+    "4. Build the landing hero using framer-motion for a smooth, editorial entrance (e.g., Godly website style: massive text, asymmetrical layout).",
+    "5. For the side-by-side OCR result: Use a grid layout with a hard 1px center border. The left side must explicitly use the 'Tiro Devanagari Sanskrit' font class.",
+    "6. Ensure the file upload supports multi-page PDFs and renders thumbnails if possible (or a beautiful file proxy UI).",
+    "7. Include dark/light mode toggle, ensuring the dark mode feels like deep charcoal/ink, not pure black (reference colors provided).",
+    "8. Do not center-align body text. Left-align for reading readability.",
+    "9. Use `lucide-react` for icons with stroke-width 1 or 1.5 for elegance.",
+    "10. Add test IDs to all buttons, file inputs, toggles, and main containers."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "Do not use generic tech-startup gradients. Use solid colors and organic textures.",
+    "Apply backdrop-filter for any sticky headers (backdrop-blur-xl).",
+    "Avoid generic 'transition: all', use explicit transitions like 'transition-colors', 'transition-transform'.",
+    "Never use pure black (#000000) or pure white (#FFFFFF). Use the tinted variables.",
+    "Incorporate generous spacing (p-12, p-16, gap-8) to give a gallery/museum feel.",
+    "Use framer-motion to stagger the entrance of list items and text blocks."
+  ]
+}

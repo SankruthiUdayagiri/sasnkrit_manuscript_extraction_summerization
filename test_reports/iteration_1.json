@@ -1,0 +1,56 @@
+{
+  "summary": "End-to-end testing of Vidyā Sanskrit Manuscript OCR app. Both backend and frontend fully verified with a real Devanagari image containing four Sanskrit shlokas. Gemini 3 Flash integration works and returns accurate Devanagari extraction + faithful English translation.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_ocr_api.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_fixtures/sanskrit_test.jpg",
+    "/app/test_fixtures/generate_devanagari.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py: `db.extractions.insert_one` is called but nothing reads it; either expose a history endpoint or drop the DB log to reduce complexity. (Non-blocking)",
+    "server.py: no explicit file-size limit on /api/extract; frontend enforces 20MB but backend should also enforce to prevent misuse.",
+    "server.py: CORS `allow_credentials=True` combined with `allow_origins=['*']` will be rejected by modern browsers for credentialed requests. Fine currently since UI doesn't send credentials, but worth tightening.",
+    "App.js is ~820 lines; consider splitting Workspace/Dropzone/ResultPanels/HistoryStrip into separate files for maintainability (>700 line guideline)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_ocr_api.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "N/A - no login/auth in this app",
+  "seed_data_creation": "Created /app/test_fixtures/sanskrit_test.jpg (900x500 JPEG rendered with FreeSerif Devanagari) containing 4 Sanskrit shlokas: सत्यमेव जयते, वसुधैव कुटुम्बकम्, अहिंसा परमो धर्मः, विद्या ददाति विनयम्. Also PNG variant.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend: 8 pytest tests in /app/backend/tests/test_ocr_api.py cover /api/health, /api/extract (translate=true/false, unsupported mime, empty file) and /api/translate (valid, empty, whitespace). All pass in ~10s. Frontend: Playwright script exercised full happy path: hero->scroll to workspace->toggle->upload sanskrit_test.jpg->extract->verify Devanagari+English->copy buttons->download .txt->history item->clear history. Fixture image renders shlokas clearly enough for Gemini 3 Flash to perform accurate OCR and produce faithful English translations. Reuse fixture at /app/test_fixtures/sanskrit_test.jpg. LLM calls take 5-15s typically; timeout set to 180s.",
+  "backend_verified_endpoints": [
+    "GET /api/health -> 200 {status:'ok', llm_configured:true}",
+    "POST /api/extract (image/jpeg, translate=true) -> 200 with non-empty Devanagari sanskrit + non-empty English + translated=true",
+    "POST /api/extract (translate=false) -> 200 with sanskrit populated, english='', translated=false",
+    "POST /api/extract text/plain -> 400 'Unsupported file type'",
+    "POST /api/extract empty file -> 400 'Empty file.'",
+    "POST /api/translate {sanskrit:'सत्यमेव जयते।'} -> 200 with English translation",
+    "POST /api/translate empty -> 400",
+    "POST /api/translate whitespace -> 400"
+  ],
+  "frontend_verified_flows": [
+    "Hero loads with Vidyā brand, 'Read the Devanagari' heading, Upload Manuscript CTA, How it works link",
+    "Hero CTA scrolls to #workspace",
+    "translate-toggle visible, defaults ON, toggles OFF/ON via click",
+    "Dropzone + Choose file button visible",
+    "File input accepts /app/test_fixtures/sanskrit_test.jpg, staged-file view shows Extract button",
+    "Extract POSTs to /api/extract; sanskrit-panel shows Devanagari; english-panel shows real English translation ('Truth alone triumphs.' etc.)",
+    "Copy sanskrit/english buttons clickable",
+    "Download .txt triggers real download; file contains Devanagari text (332 bytes)",
+    "History item appears after extraction and re-opens result on click",
+    "Clear history empties the list"
+  ]
+}

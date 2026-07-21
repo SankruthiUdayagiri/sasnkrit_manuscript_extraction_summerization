@@ -1,88 +1,255 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, UploadFile, File, Form, HTTPException
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
+import tempfile
 import uuid
+import json
+import re
+from pathlib import Path
+from pydantic import BaseModel
 from datetime import datetime, timezone
 
+from emergentintegrations.llm.chat import (
+    LlmChat,
+    UserMessage,
+    FileContentWithMimeType,
+)
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
+# MongoDB (kept for history/log persistence if needed later)
+mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = client[os.environ["DB_NAME"]]
 
-# Create the main app without a prefix
-app = FastAPI()
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 
-# Create a router with the /api prefix
+app = FastAPI(title="Sanskrit Manuscript OCR")
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+ALLOWED_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+ALLOWED_PDF_TYPES = {"application/pdf": ".pdf"}
 
-# Add your routes to the router instead of directly to app
+
+def _build_prompt(translate: bool) -> str:
+    if translate:
+        return (
+            "You are an expert Sanskrit paleographer and translator. "
+            "Carefully examine the attached manuscript or image. "
+            "Perform two tasks:\n"
+            "1) SANSKRIT: Extract every visible Sanskrit / Devanagari character as accurately as possible, "
+            "preserving line breaks. If the script is unclear, provide your best reading. "
+            "Output the Sanskrit in the original Devanagari script.\n"
+            "2) ENGLISH: Provide a faithful, readable English translation of that extracted text.\n\n"
+            "Respond STRICTLY as a JSON object with exactly two keys: "
+            '"sanskrit" and "english". No markdown fences, no commentary outside JSON.'
+        )
+    return (
+        "You are an expert Sanskrit paleographer. Carefully examine the attached manuscript or image. "
+        "Extract every visible Sanskrit / Devanagari character as accurately as possible, preserving line breaks. "
+        "If the script is unclear, provide your best reading in Devanagari.\n\n"
+        "Respond STRICTLY as a JSON object with exactly two keys: "
+        '"sanskrit" (the extracted Devanagari text) and "english" (empty string ""). '
+        "No markdown fences, no commentary outside JSON."
+    )
+
+
+def _parse_llm_json(raw: str) -> dict:
+    """Robustly parse the LLM's JSON reply."""
+    if not raw:
+        return {"sanskrit": "", "english": ""}
+    text = raw.strip()
+    # Strip common markdown fences
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except Exception:
+        # Try to find JSON object substring
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                pass
+    # Fallback: put raw into sanskrit
+    return {"sanskrit": text, "english": ""}
+
+
+class ExtractResponse(BaseModel):
+    id: str
+    sanskrit: str
+    english: str
+    translated: bool
+    filename: str
+    created_at: str
+
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Sanskrit Manuscript OCR API"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+@api_router.get("/health")
+async def health():
+    return {"status": "ok", "llm_configured": bool(EMERGENT_LLM_KEY)}
 
-# Include the router in the main app
+
+@api_router.post("/extract", response_model=ExtractResponse)
+async def extract_manuscript(
+    file: UploadFile = File(...),
+    translate: bool = Form(False),
+):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key not configured on server.")
+
+    content_type = (file.content_type or "").lower()
+    is_image = content_type in ALLOWED_IMAGE_TYPES
+    is_pdf = content_type in ALLOWED_PDF_TYPES
+
+    if not (is_image or is_pdf):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {content_type}. Allowed: JPG, PNG, WEBP, PDF.",
+        )
+
+    ext = ALLOWED_IMAGE_TYPES.get(content_type) or ALLOWED_PDF_TYPES.get(content_type)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file.")
+
+    # Persist temp file for Gemini FileContentWithMimeType
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+    tmp.write(data)
+    tmp.flush()
+    tmp.close()
+    tmp_path = tmp.name
+
+    try:
+        session_id = str(uuid.uuid4())
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message=(
+                "You are a scholarly assistant specialized in reading historical "
+                "Sanskrit manuscripts written in Devanagari script and translating them into English."
+            ),
+        ).with_model("gemini", "gemini-3-flash-preview")
+
+        file_content = FileContentWithMimeType(
+            file_path=tmp_path,
+            mime_type=content_type if is_image else "application/pdf",
+        )
+
+        prompt = _build_prompt(translate)
+        user_message = UserMessage(text=prompt, file_contents=[file_content])
+
+        raw = await chat.send_message(user_message)
+        parsed = _parse_llm_json(raw if isinstance(raw, str) else str(raw))
+
+        sanskrit_text = (parsed.get("sanskrit") or "").strip()
+        english_text = (parsed.get("english") or "").strip()
+
+        record_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc).isoformat()
+
+        # Optional: persist a lightweight log (no personal data)
+        try:
+            await db.extractions.insert_one({
+                "id": record_id,
+                "filename": file.filename,
+                "content_type": content_type,
+                "translated": bool(translate),
+                "created_at": created_at,
+                "chars_sanskrit": len(sanskrit_text),
+                "chars_english": len(english_text),
+            })
+        except Exception as e:
+            logger.warning(f"DB log insert failed (non-fatal): {e}")
+
+        return ExtractResponse(
+            id=record_id,
+            sanskrit=sanskrit_text,
+            english=english_text,
+            translated=bool(translate) and bool(english_text),
+            filename=file.filename or "manuscript",
+            created_at=created_at,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Extraction failed")
+        raise HTTPException(status_code=500, detail=f"Extraction failed: {e}")
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+
+
+class TranslateOnlyRequest(BaseModel):
+    sanskrit: str
+
+
+@api_router.post("/translate")
+async def translate_only(payload: TranslateOnlyRequest):
+    """Translate already-extracted Sanskrit text into English."""
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key not configured on server.")
+    text = (payload.sanskrit or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Sanskrit text is empty.")
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=str(uuid.uuid4()),
+            system_message=(
+                "You are a scholarly Sanskrit-to-English translator. "
+                "Return faithful, readable English translations of Devanagari Sanskrit."
+            ),
+        ).with_model("gemini", "gemini-3-flash-preview")
+
+        prompt = (
+            "Translate the following Sanskrit (Devanagari) text into readable, faithful English. "
+            'Respond STRICTLY as JSON: {"english": "..."} with no markdown.\n\n'
+            f"SANSKRIT:\n{text}"
+        )
+        raw = await chat.send_message(UserMessage(text=prompt))
+        parsed = _parse_llm_json(raw if isinstance(raw, str) else str(raw))
+        return {"english": (parsed.get("english") or "").strip()}
+    except Exception as e:
+        logger.exception("Translate failed")
+        raise HTTPException(status_code=500, detail=f"Translate failed: {e}")
+
+
 app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

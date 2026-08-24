@@ -49,25 +49,32 @@ ALLOWED_PDF_TYPES = {"application/pdf": ".pdf"}
 
 
 def _build_prompt(translate: bool) -> str:
+    common_tail = (
+        'Also include a "confidence" integer between 0 and 100 indicating how confident '
+        "you are in the accuracy of the Devanagari extraction (100 = perfectly legible, "
+        "0 = unreadable), and a one-sentence \"notes\" string describing legibility issues "
+        "(e.g., faded ink, damaged folio, unclear akshara). "
+        "No markdown fences, no commentary outside JSON."
+    )
     if translate:
         return (
             "You are an expert Sanskrit paleographer and translator. "
             "Carefully examine the attached manuscript or image. "
-            "Perform two tasks:\n"
+            "Perform these tasks:\n"
             "1) SANSKRIT: Extract every visible Sanskrit / Devanagari character as accurately as possible, "
             "preserving line breaks. If the script is unclear, provide your best reading. "
             "Output the Sanskrit in the original Devanagari script.\n"
-            "2) ENGLISH: Provide a faithful, readable English translation of that extracted text.\n\n"
-            "Respond STRICTLY as a JSON object with exactly two keys: "
-            '"sanskrit" and "english". No markdown fences, no commentary outside JSON.'
+            "2) ENGLISH: Provide a faithful, readable English translation of that extracted text.\n"
+            "3) CONFIDENCE + NOTES as described below.\n\n"
+            'Respond STRICTLY as a JSON object with keys: "sanskrit", "english", "confidence", "notes". '
+            + common_tail
         )
     return (
         "You are an expert Sanskrit paleographer. Carefully examine the attached manuscript or image. "
         "Extract every visible Sanskrit / Devanagari character as accurately as possible, preserving line breaks. "
         "If the script is unclear, provide your best reading in Devanagari.\n\n"
-        "Respond STRICTLY as a JSON object with exactly two keys: "
-        '"sanskrit" (the extracted Devanagari text) and "english" (empty string ""). '
-        "No markdown fences, no commentary outside JSON."
+        'Respond STRICTLY as a JSON object with keys: "sanskrit" (Devanagari), "english" (empty string ""), '
+        '"confidence" (0-100 integer), "notes" (short legibility note). ' + common_tail
     )
 
 
@@ -100,6 +107,8 @@ class ExtractResponse(BaseModel):
     translated: bool
     filename: str
     created_at: str
+    confidence: int = 0
+    notes: str = ""
 
 
 @api_router.get("/")
@@ -166,6 +175,12 @@ async def extract_manuscript(
 
         sanskrit_text = (parsed.get("sanskrit") or "").strip()
         english_text = (parsed.get("english") or "").strip()
+        try:
+            confidence = int(parsed.get("confidence") or 0)
+        except (TypeError, ValueError):
+            confidence = 0
+        confidence = max(0, min(100, confidence))
+        notes = (parsed.get("notes") or "").strip()
 
         record_id = str(uuid.uuid4())
         created_at = datetime.now(timezone.utc).isoformat()
@@ -191,6 +206,8 @@ async def extract_manuscript(
             translated=bool(translate) and bool(english_text),
             filename=file.filename or "manuscript",
             created_at=created_at,
+            confidence=confidence,
+            notes=notes,
         )
     except HTTPException:
         raise

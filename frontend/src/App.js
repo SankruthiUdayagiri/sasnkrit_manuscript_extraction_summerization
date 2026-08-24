@@ -18,6 +18,7 @@ import {
   History,
   Sparkles,
   Info,
+  Gauge,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -53,7 +54,18 @@ function readHistory() {
 function pushHistory(item) {
   const list = readHistory();
   const next = [item, ...list].slice(0, MAX_HISTORY);
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Quota exceeded — drop the largest previews and retry
+    const trimmed = next.map((it) => ({ ...it, previewDataUrl: "" }));
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+      return trimmed;
+    } catch {
+      /* give up silently */
+    }
+  }
   return next;
 }
 
@@ -109,6 +121,41 @@ function escapeHtml(s) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+// Read a File as data URL
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Downscale an image file to a smaller JPEG data URL for storing in history
+async function makeImageThumbnail(file, maxDim = 900, quality = 0.72) {
+  const dataUrl = await fileToDataUrl(file);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.round(img.width * scale);
+      const h = Math.round(img.height * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      try {
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }
 
 function Header() {
@@ -353,17 +400,39 @@ function Dropzone({ onFile, disabled }) {
 }
 
 function ResultPanels({ result, onCopy, onDownloadTxt, onDownloadPdf, onClear }) {
+  const isImage = result.previewMime && result.previewMime.startsWith("image/");
+  const hasPreview = Boolean(result.previewDataUrl);
+  const conf = typeof result.confidence === "number" ? result.confidence : 0;
+  const confTone =
+    conf >= 80 ? "text-emerald-700" : conf >= 55 ? "text-amber-700" : "text-destructive";
+
   return (
     <div className="paper-card">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-        <div className="flex items-center gap-3">
-          <BookOpen strokeWidth={1.25} className="w-4 h-4 text-primary" />
-          <div className="font-display text-xl">{result.filename}</div>
+      <div className="flex items-center justify-between px-6 py-4 border-b border-border flex-wrap gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <BookOpen strokeWidth={1.25} className="w-4 h-4 text-primary shrink-0" />
+          <div className="font-display text-xl truncate">{result.filename}</div>
           <span className="font-ui text-[10px] uppercase tracking-[0.22em] text-muted-foreground hidden md:inline">
             {new Date(result.created_at).toLocaleString()}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div
+            className="paper-card px-3 py-1.5 flex items-center gap-2"
+            data-testid="confidence-badge"
+            title={result.notes || "OCR confidence"}
+          >
+            <Gauge strokeWidth={1.5} className={`w-3.5 h-3.5 ${confTone}`} />
+            <span className="font-ui text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+              OCR
+            </span>
+            <span className={`font-display text-lg leading-none ${confTone}`}>
+              {conf}
+            </span>
+            <span className="font-ui text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+              /100
+            </span>
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -397,7 +466,57 @@ function ResultPanels({ result, onCopy, onDownloadTxt, onDownloadPdf, onClear })
         </div>
       </div>
 
-      <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border">
+      {result.notes && (
+        <div className="px-6 py-2.5 border-b border-border bg-muted/40 font-ui text-[11px] uppercase tracking-[0.2em] text-muted-foreground flex items-center gap-2">
+          <Info strokeWidth={1.5} className="w-3.5 h-3.5" />
+          <span className="normal-case tracking-normal font-serif text-sm text-foreground/75 italic">
+            {result.notes}
+          </span>
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border">
+        <div className="p-6 md:p-8" data-testid="manuscript-panel">
+          <div className="flex items-center justify-between mb-4">
+            <div className="font-ui text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+              Folio · Original
+            </div>
+            {hasPreview && isImage && (
+              <a
+                href={result.previewDataUrl}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="open-original-link"
+                className="font-ui text-[10px] uppercase tracking-[0.22em] text-foreground/70 hover:text-primary transition-colors"
+              >
+                Open full ↗
+              </a>
+            )}
+          </div>
+          {hasPreview && isImage ? (
+            <div className="border border-border overflow-hidden bg-muted/30">
+              <img
+                src={result.previewDataUrl}
+                alt="manuscript"
+                className="w-full h-auto max-h-[520px] object-contain bg-[hsl(var(--muted))]"
+                data-testid="manuscript-image"
+              />
+            </div>
+          ) : (
+            <div className="border border-border p-10 flex flex-col items-center gap-3 bg-muted/40 min-h-[220px] justify-center">
+              <ScrollText strokeWidth={1.25} className="w-8 h-8 text-primary" />
+              <div className="font-display text-lg text-center">
+                {result.filename}
+              </div>
+              <div className="font-ui text-[10px] uppercase tracking-[0.22em] text-muted-foreground text-center">
+                {result.previewMime === "application/pdf"
+                  ? "PDF document"
+                  : "Preview unavailable"}
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="p-6 md:p-8" data-testid="sanskrit-panel">
           <div className="flex items-center justify-between mb-4">
             <div className="font-ui text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
@@ -533,6 +652,17 @@ function Workspace() {
   const submit = async () => {
     if (!file) return;
     setLoading(true);
+
+    // Prepare a lightweight preview for result + history
+    let previewDataUrl = "";
+    try {
+      if (file.type.startsWith("image/")) {
+        previewDataUrl = await makeImageThumbnail(file);
+      }
+    } catch {
+      previewDataUrl = "";
+    }
+
     const form = new FormData();
     form.append("file", file);
     form.append("translate", translate ? "true" : "false");
@@ -541,8 +671,13 @@ function Workspace() {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 180000,
       });
-      setResult(data);
-      const hist = pushHistory(data);
+      const enriched = {
+        ...data,
+        previewDataUrl,
+        previewMime: file.type,
+      };
+      setResult(enriched);
+      const hist = pushHistory(enriched);
       setHistory(hist);
       toast.success("Manuscript read successfully.");
     } catch (err) {

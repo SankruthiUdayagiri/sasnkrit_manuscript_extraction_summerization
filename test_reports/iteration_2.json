@@ -1,0 +1,51 @@
+{
+  "summary": "Full backend + frontend E2E verification for Vidyā Sanskrit OCR (Iteration 2 major expansion). 13/13 new backend pytest cases pass covering /extract (image + PDF), /manuscripts list/get/delete, /summarize, /dictionary list/search/sort/lookup, /stats and readable classification with word_count + dictionary upserts. All 8 legacy tests from iteration_1 still pass. Frontend E2E: landing (NavBar, hero, HowItWorks I/II/III, Reading Desk), full upload → extract flow returned real Devanagari + IAST + English translation (satyameva jayate...), IAST toggle swaps panel, summarize produced a 668-char scholarly summary, /manuscripts table lists 22 rows with readable/non_readable tabs + search + open + back-to-archive, /dictionary lists 47 rows with search + sort + one-click Gemini lookup (button count decreased 46→45 after gloss saved), /stats renders all 4 stat cards + top-words panel with Devanagari + IAST.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "StatsPage OCR quality bar chart",
+        "issue": "Recharts warning: 'width(-1) and height(-1) of chart should be greater than 0'. Bars are not visually rendered (only axes/labels shown). Likely the ResponsiveContainer parent has no explicit min-height, so on initial layout the chart collapses to 0px until a resize event. Data itself is correct (18 in 0-40 bucket per /api/stats).",
+        "selector": "[data-testid='ocr-quality-chart']",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "Stats page",
+        "issues": ["OCR quality chart appears empty due to ResponsiveContainer height=0 on first paint — needs a fixed height (e.g. h-64) on the chart wrapper."]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_ocr_api.py",
+    "/app/backend/tests/test_manuscripts_dict_stats.py",
+    "/app/test_reports/pytest/new_endpoints.xml"
+  ],
+  "action_items": [
+    "Fix StatsPage OCR quality chart: give the Recharts ResponsiveContainer a concrete height (e.g. wrap in `<div className='h-64'>` or set ResponsiveContainer height={240}). Currently bars invisible on first paint.",
+    "(Non-blocking) Consider tightening CORS (allow_credentials=True with allow_origins='*' is invalid for credentialed requests)."
+  ],
+  "critical_code_review_comments": [
+    "server.py handles ObjectID by using find(..., {'_id':0}) projections — good.",
+    "server.py: extract endpoint has no server-side file-size limit (frontend enforces 20MB, but backend does not). Consider enforcing MAX_FILE_SIZE.",
+    "server.py MAX_PDF_PAGES=20 is enforced — good.",
+    "server.py _upsert_dictionary_words is called after insert_one inside try/except and marked 'non-fatal' — a DB failure silently continues but still returns 200, which could mislead users. Consider logging + surfacing a warning field.",
+    "StatsPage.jsx: bar chart ResponsiveContainer likely lacks explicit height causing recharts to render at 0 (see UI bug).",
+    "ResultView.jsx and other pages are properly split into modules under /pages and /components — good separation."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_manuscripts_dict_stats.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "test_credentials": "N/A - no auth in app",
+  "seed_data_creation": "Reused /app/test_fixtures/sanskrit_test.jpg. New pytest fixture builds a 2-page PDF in-memory via PyMuPDF from the same image (no files written to disk).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Two pytest files now cover backend: test_ocr_api.py (health + basic extract + translate) and test_manuscripts_dict_stats.py (all iteration-2 endpoints incl. multi-page PDF, dictionary lookup, stats, summarize, delete). Both run in <20s in parallel. Frontend flows and data-testids all confirmed. Only outstanding issue is the empty OCR-quality bar chart on /stats — the chart data is fine (/api/stats returns correct buckets) but ResponsiveContainer has no height. This does not block any functionality.",
+  "rca of the issue": "OCR quality chart empty: Recharts <ResponsiveContainer width='100%' height='100%'> inside a flex/grid parent that has no intrinsic height collapses to height=0, producing the console warning 'width(-1) and height(-1) of chart'. Fix: wrap in a div with a fixed height class (e.g. `className='h-64'`) or pass height={240} directly to ResponsiveContainer."
+}
